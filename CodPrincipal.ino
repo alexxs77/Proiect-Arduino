@@ -174,6 +174,21 @@ void loop() {
     timpDisplay = millis();
   }
 
+  if(ok == 1) { // Mod automat
+    verificaretemperatura();
+    
+    if(ok == 1) {
+      myStepper.step(stepsPerRevolution);
+    }
+    
+    telecomanda();
+    verificaretemperatura();
+    
+    if(ok == 1) {
+      myStepper.step(-stepsPerRevolution);
+    }
+  } 
+
   verificaretemperatura();
   delay(10);
 }
