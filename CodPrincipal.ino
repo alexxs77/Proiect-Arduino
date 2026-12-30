@@ -1,8 +1,12 @@
+// ok = 0 -> mod manual
+// ok = 1 -> mod automat
+
 #include <LiquidCrystal.h>
 #include <IRremote.h>
 #include <Stepper.h>
 #include <DHT.h>
 #include <Wire.h>
+#include <EEPROM.h>
 
 LiquidCrystal lcd(7, 8, 9, 10, 6, 12);
 const int stepsPerRevolution = 500;
@@ -16,31 +20,39 @@ DHT dht(DHT11PIN, DHTTYPE);
 IRrecv irrecv(receiver);    
 decode_results results;
 unsigned long timpDisplay = 0;
+
 #define ENABLE 5
-#define DIRA 3
-#define DIRB 4
 int directieMotor = 0;
 int sistemPornit = 0;
+
 double kp = 40.0;
+double ki = 2.0;
+double kd = 5.0;
+double eroareAnterioara = 0;
+double integrala = 0;
+unsigned long timpPID = 0;
+
+const int adresaTempEEPROM = 0;
 
 void telecomanda() {
   if (irrecv.decode(&results)) {
     switch(results.value) {
-      
       case 0xFFA25D: 
         sistemPornit = 1 - sistemPornit; 
         if (sistemPornit == 0) {
           opriremotor(); 
+          integrala = 0;
+          eroareAnterioara = 0;
           lcd.clear();
           lcd.noDisplay();       
-          digitalWrite(A3, LOW); 
+          PORTC &= ~(1 << PC3);
           
           Wire.beginTransmission(9);
-          Wire.write(255); 
+          Wire.write(255);
           Wire.endTransmission();
         } else {
           lcd.display();         
-          digitalWrite(A3, HIGH);
+          PORTC |= (1 << PC3);
           lcd.clear();
           lcd.setCursor(0,0);
           lcd.print("Pornire sistem");
@@ -51,60 +63,59 @@ void telecomanda() {
           lcd.setCursor(1,1);
           lcd.print(".");
           delay(200);
-           lcd.setCursor(2,1);
+          lcd.setCursor(2,1);
           lcd.print(".");
           delay(200);
-           lcd.setCursor(3,1);
+          lcd.setCursor(3,1);
           lcd.print(".");
           delay(200);
-           lcd.setCursor(4,1);
+          lcd.setCursor(4,1);
           lcd.print(".");
           delay(200);
-           lcd.setCursor(5,1);
+          lcd.setCursor(5,1);
           lcd.print(".");
           delay(200);
-           lcd.setCursor(6,1);
+          lcd.setCursor(6,1);
           lcd.print(".");
           delay(200);
-           lcd.setCursor(7,1);
+          lcd.setCursor(7,1);
           lcd.print(".");
           delay(200);
-           lcd.setCursor(8,1);
+          lcd.setCursor(8,1);
           lcd.print(".");
           delay(200);
-           lcd.setCursor(9,1);
+          lcd.setCursor(9,1);
           lcd.print(".");
           delay(200);
-           lcd.setCursor(10,1);
+          lcd.setCursor(10,1);
           lcd.print(".");
           delay(200);
-           lcd.setCursor(11,1);
+          lcd.setCursor(11,1);
           lcd.print(".");
           delay(200);
-           lcd.setCursor(12,1);
+          lcd.setCursor(12,1);
           lcd.print(".");
           delay(200);
-           lcd.setCursor(13,1);
+          lcd.setCursor(13,1);
           lcd.print(".");
           delay(200);
-           lcd.setCursor(14,1);
+          lcd.setCursor(14,1);
           lcd.print(".");
           delay(200);
-           lcd.setCursor(15,1);
+          lcd.setCursor(15,1);
           lcd.print(".");
           delay(200);
-           lcd.setCursor(16,1);
+          lcd.setCursor(16,1);
           lcd.print(".");
           delay(200);
           lcd.clear();
-          x=24;
+          timpPID = millis();
         }
         break;
-   
-      case 0xFFE01F: jos();directieMotor=0;        break;                                  
-      case 0xFF906F: sus();directieMotor=0;        break; 
-      case 0xFF30CF: modmanual(); directieMotor=0;  break; 
-      case 0xFF18E7: modautomat(); directieMotor=0; break; 
+      case 0xFFE01F: jos(); directieMotor = 0;        break;                                  
+      case 0xFF906F: sus(); directieMotor = 0;        break; 
+      case 0xFF30CF: modmanual(); directieMotor = 0;  break; 
+      case 0xFF18E7: modautomat(); directieMotor = 0; break; 
       case 0xFF22DD: 
         if(ok == 0) {
           directieMotor = -1; 
@@ -118,10 +129,10 @@ void telecomanda() {
         }
         break;
       case 0xFFFFFFFF: 
-       if(ok == 0) {
-         if(directieMotor == 1) myStepper.step(30);
-         else if(directieMotor == -1) myStepper.step(-30);
-       }
+        if(ok == 0) {
+          if(directieMotor == 1) myStepper.step(30);
+          else if(directieMotor == -1) myStepper.step(-30);
+        }
         break;
       default: 
         Serial.println(" other button   ");
@@ -132,17 +143,35 @@ void telecomanda() {
 }
 
 void verificaretemperatura() { 
+  unsigned long acum = millis();
+  double dt = (acum - timpPID) / 1000.0;
+
+  if (dt < 2.0) return; 
+  timpPID = acum;
+
   float citireT = dht.readTemperature();
   
   if (!isnan(citireT)) {
     double eroare = citireT - (float)x; 
 
     if (eroare > 0) {
-      double output = 100 + (kp * eroare);
+      integrala += eroare * dt;
+      if (integrala > 50) integrala = 50;
+      if (integrala < 0) integrala = 0;
+
+      double derivata = (eroare - eroareAnterioara) / dt;
+      eroareAnterioara = eroare;
+
+      double output = 100 + (kp * eroare) + (ki * integrala) + (kd * derivata);
+      
       int vitezaPWM = (int)output;
       if (vitezaPWM > 255) vitezaPWM = 255; 
+      if (vitezaPWM < 100) vitezaPWM = 100;
+      
       porniremotor(vitezaPWM); 
     } else {
+      integrala = 0;
+      eroareAnterioara = 0;
       opriremotor();
     }
   } 
@@ -150,6 +179,7 @@ void verificaretemperatura() {
 
 void jos() {
   x--; 
+  EEPROM.update(adresaTempEEPROM, x);
   lcd.clear();                                          
   lcd.print("Temperatura set:");
   lcd.setCursor(4, 1);
@@ -162,7 +192,8 @@ void jos() {
 
 void sus() {
   x++; 
-  lcd.clear();                                               
+  EEPROM.update(adresaTempEEPROM, x);
+  lcd.clear();                                              
   lcd.setCursor(0, 0);
   lcd.print("Temperatura set:");
   lcd.setCursor(4, 1);
@@ -220,37 +251,35 @@ void afisaretemperatura() {
 
 void porniremotor(int viteza) {
   analogWrite(ENABLE, viteza); 
-  PORTD |= (1 << PD3);   
-  PORTD &= ~(1 << PD4);  
 }
 
 void opriremotor() {
   analogWrite(ENABLE, 0); 
-  PORTD &= ~(1 << PD3);  
-  PORTD &= ~(1 << PD4);  
 }
 
 void setup() {
   Serial.begin(9600);
   dht.begin();
-  DDRD |= (1 << DDD5) | (1 << DDD3) | (1 << DDD4);
-  myStepper.setSpeed(30);
   
- 
+  DDRD |= (1 << DDD5);
+  myStepper.setSpeed(30);
+
+  int tempSalvata = EEPROM.read(adresaTempEEPROM);
+  if (tempSalvata >= 10 && tempSalvata <= 45) {
+    x = tempSalvata;
+  }
+  
   lcd.begin(16, 2);
-  pinMode(A3, OUTPUT);
+  DDRC |= (1 << DDC3);
   lcd.noDisplay();
-  digitalWrite(A3, LOW);
- 
+  PORTC &= ~(1 << PC3);
   
   irrecv.enableIRIn();
   Wire.begin(); 
   
-
   Wire.beginTransmission(9);
   Wire.write(255);
   Wire.endTransmission();
- 
 }
 
 void loop() {
@@ -262,7 +291,7 @@ void loop() {
       timpDisplay = millis();
     }
 
-    if(ok == 1) { 
+    if(ok == 1) {
       verificaretemperatura();
       
       if(ok == 1) {
@@ -279,7 +308,6 @@ void loop() {
 
     verificaretemperatura();
   }
-
   
   delay(10);
 }
